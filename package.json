@@ -1,0 +1,85 @@
+{
+  "name": "ai-git-assistant",
+  "displayName": "AI Git Assistant",
+  "description": "AI-powered Git workflow assistant",
+  "version": "0.1.5",
+  "publisher": "local-development",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "SCM",
+    "Other"
+  ],
+  "activationEvents": [
+    "onView:aiGitAssistant.panel"
+  ],
+  "main": "./dist/extension.js",
+  "extensionDependencies": [
+    "vscode.git"
+  ],
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "npm run compile && vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.90.0",
+    "typescript": "^5.7.0",
+    "@vscode/vsce": "^3.0.0"
+  },
+  "contributes": {
+    "views": {
+      "scm": [
+        {
+          "id": "aiGitAssistant.panel",
+          "name": "AI Git Assistant",
+          "type": "webview",
+          "icon": "media/assistant.svg"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "aiGitAssistant.createBranch",
+        "title": "AI Git Assistant: Generate Branch"
+      },
+      {
+        "command": "aiGitAssistant.createPullRequest",
+        "title": "AI Git Assistant: Generate Pull Request"
+      },
+      {
+        "command": "aiGitAssistant.copyBranchName",
+        "title": "AI Git Assistant: Copy Branch Name"
+      },
+      {
+        "command": "aiGitAssistant.renameBranch",
+        "title": "AI Git Assistant: Rename Branch"
+      }
+    ],
+    "configuration": {
+      "title": "AI Git Assistant",
+      "properties": {
+        "aiGitAssistant.protectedBranches": {
+          "type": "array",
+          "default": [
+            "main",
+            "master",
+            "develop",
+            "release/*"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "Protected branches. Supports * wildcards."
+        },
+        "aiGitAssistant.branchPrefix": {
+          "type": "string",
+          "default": "feature",
+          "description": "Default prefix used when generating branch names."
+        }
+      }
+    }
+  }
+}
