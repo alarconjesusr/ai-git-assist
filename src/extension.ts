@@ -420,7 +420,7 @@ export async function activate(
                     if (!state.canGeneratePullRequest) {
 
                         throw new Error(
-                            'Commit and push your branch before generating a Pull Request.'
+                            'A working branch is required to prepare a Pull Request.'
                         );
                     }
 
@@ -431,7 +431,8 @@ export async function activate(
 
                     provider.openPullRequestForm({
                         branch: state.branch,
-                        baseBranch
+                        baseBranch,
+                        branchNeedsPush: state.branchNeedsPush
                     });
 
                     output.appendLine(
@@ -450,6 +451,67 @@ export async function activate(
                     );
 
                     vscode.window.showWarningMessage(
+                        `AI Git Assistant: ${message}`
+                    );
+
+                } finally {
+
+                    provider.setBusy(false, action);
+
+                    await provider.refresh();
+                }
+            }
+        )
+    );
+
+    context.subscriptions.push(
+        vscode.commands.registerCommand(
+            'aiGitAssistant.pushBranch',
+            async (data: {
+                sourceBranch?: unknown;
+            } | undefined) => {
+
+                const action = 'pushBranch';
+
+                try {
+
+                    if (
+                        !data ||
+                        typeof data.sourceBranch !== 'string'
+                    ) {
+                        throw new Error(
+                            'Choose a source branch to push.'
+                        );
+                    }
+
+                    provider.setBusy(true, action);
+
+                    await gitService.pushBranch(data.sourceBranch);
+
+                    output.appendLine(
+                        `Branch pushed: ${data.sourceBranch}`
+                    );
+
+                    provider.showMessage(
+                        `Branch "${data.sourceBranch}" pushed successfully.`
+                    );
+
+                } catch (error) {
+
+                    const message =
+                        error instanceof Error
+                            ? error.message
+                            : String(error);
+
+                    output.appendLine(
+                        `Push Branch error: ${message}`
+                    );
+
+                    provider.showMessage(
+                        `Could not push branch: ${message}`
+                    );
+
+                    vscode.window.showErrorMessage(
                         `AI Git Assistant: ${message}`
                     );
 

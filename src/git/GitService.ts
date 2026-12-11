@@ -18,6 +18,7 @@ export interface DashboardState {
     pullRequest: null;
     pullRequestMessage: string;
     canGeneratePullRequest: boolean;
+    branchNeedsPush: boolean;
 }
 
 export class GitService {
@@ -55,7 +56,8 @@ export class GitService {
                 branchStatus: '',
                 pullRequest: null,
                 pullRequestMessage: '',
-                canGeneratePullRequest: false
+                canGeneratePullRequest: false,
+                branchNeedsPush: false
             };
         }
 
@@ -72,7 +74,8 @@ export class GitService {
                 branchStatus: 'No branch checked out',
                 pullRequest: null,
                 pullRequestMessage: 'Checkout a branch first.',
-                canGeneratePullRequest: false
+                canGeneratePullRequest: false,
+                branchNeedsPush: false
             };
         }
 
@@ -85,17 +88,23 @@ export class GitService {
                 pullRequest: null,
                 pullRequestMessage:
                     'Generate a working branch before creating a PR.',
-                canGeneratePullRequest: false
+                canGeneratePullRequest: false,
+                branchNeedsPush: false
             };
         }
 
         const hasUpstream = Boolean(branch.upstream);
+        const ahead = branch.ahead ?? 0;
 
-        const isPublished =
-            hasUpstream && (branch.ahead ?? 0) === 0;
+        const branchNeedsPush =
+            !hasUpstream || ahead > 0;
 
         const branchStatus = hasUpstream
-            ? `Tracking ${branch.upstream!.remote}/${branch.upstream!.name}`
+            ? `Tracking ${branch.upstream!.remote}/${branch.upstream!.name}${
+                ahead > 0
+                    ? ` · ${ahead} commit${ahead === 1 ? '' : 's'} to push`
+                    : ''
+            }`
             : 'Local branch · not pushed';
 
         return {
@@ -104,12 +113,60 @@ export class GitService {
             branchStatus,
             pullRequest: null,
 
-            pullRequestMessage: isPublished
-                ? 'Branch published. Ready to generate a PR.'
-                : 'Commit and push this branch to prepare a PR.',
+            pullRequestMessage: branchNeedsPush
+                ? 'Push this branch from the PR form before creating a PR.'
+                : 'Branch published. Ready to generate a PR.',
 
-            canGeneratePullRequest: isPublished
+            canGeneratePullRequest: true,
+            branchNeedsPush
         };
+    }
+
+    async pushBranch(expectedBranch: string): Promise<void> {
+
+        const repository = this.getRepository();
+        const branch = repository.state.HEAD;
+
+        if (!branch?.name || branch.name !== expectedBranch) {
+            throw new Error(
+                'The current branch changed. Reopen the Pull Request form and try again.'
+            );
+        }
+
+        if (this.isProtectedBranch(branch.name)) {
+            throw new Error(
+                'Protected branches cannot be pushed from the Pull Request form.'
+            );
+        }
+
+        const upstreamRemote = branch.upstream
+            ? repository.state.remotes.find(
+                remote => remote.name === branch.upstream?.remote
+            )
+            : undefined;
+
+        const remoteName =
+            (upstreamRemote && !upstreamRemote.isReadOnly
+                ? upstreamRemote.name
+                : undefined) ??
+            repository.state.remotes.find(
+                remote => remote.name === 'origin' && !remote.isReadOnly
+            )?.name ??
+            repository.state.remotes.find(
+                remote => !remote.isReadOnly
+            )?.name;
+
+        if (!remoteName) {
+            throw new Error(
+                'No writable Git remote is configured for this repository.'
+            );
+        }
+
+        await repository.push(
+            remoteName,
+            branch.name,
+            !branch.upstream || branch.upstream.remote !== remoteName
+        );
     }
 
     isProtectedBranch(branchName: string): boolean {
