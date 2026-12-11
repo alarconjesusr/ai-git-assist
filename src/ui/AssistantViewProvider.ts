@@ -37,6 +37,8 @@ export class AssistantViewProvider
                 const commands: Record<string, string> = {
                     generateBranch: 'aiGitAssistant.createBranch',
                     generatePullRequest: 'aiGitAssistant.createPullRequest',
+                    generatePullRequestDraft: 'aiGitAssistant.generatePullRequestDraft',
+                    copyPullRequestDraft: 'aiGitAssistant.copyPullRequestDraft',
                     copyBranch: 'aiGitAssistant.copyBranchName',
                     renameBranch: 'aiGitAssistant.renameBranch'
                 };
@@ -44,7 +46,10 @@ export class AssistantViewProvider
                 const command = commands[message.command];
 
                 if (command) {
-                    await vscode.commands.executeCommand(command);
+                    await vscode.commands.executeCommand(
+                        command,
+                        message.data
+                    );
                 }
             }
         );
@@ -96,6 +101,26 @@ export class AssistantViewProvider
         this.view?.webview.postMessage({
             command: 'notice',
             message
+        });
+    }
+
+    openPullRequestForm(
+        data: { branch: string; baseBranch: string }
+    ): void {
+
+        this.view?.webview.postMessage({
+            command: 'openPullRequestForm',
+            data
+        });
+    }
+
+    showPullRequestDraft(
+        draft: { title: string; body: string }
+    ): void {
+
+        this.view?.webview.postMessage({
+            command: 'pullRequestDraft',
+            draft
         });
     }
 
@@ -332,6 +357,83 @@ export class AssistantViewProvider
                     line-height: 1.6;
                 }
 
+                .pr-composer {
+                    margin-top: 12px;
+                    padding: 12px;
+                    border: 1px solid var(--vscode-panel-border);
+                    border-radius: 5px;
+                }
+
+                .field {
+                    display: block;
+                    margin: 0 0 12px;
+                }
+
+                .field-label {
+                    display: block;
+                    margin-bottom: 5px;
+                    color: var(--vscode-descriptionForeground);
+                    font-size: 11px;
+                    font-weight: 600;
+                }
+
+                .field-input,
+                .field-textarea {
+                    width: 100%;
+                    padding: 6px 8px;
+                    border: 1px solid var(--vscode-input-border, transparent);
+                    border-radius: 3px;
+                    outline: none;
+                    color: var(--vscode-input-foreground);
+                    background: var(--vscode-input-background);
+                    font-family: inherit;
+                    font-size: 11px;
+                }
+
+                .field-input:focus,
+                .field-textarea:focus {
+                    border-color: var(--vscode-focusBorder);
+                }
+
+                .field-textarea {
+                    min-height: 150px;
+                    resize: vertical;
+                    line-height: 1.5;
+                }
+
+                .composer-actions {
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: 7px;
+                }
+
+                .secondary-button {
+                    padding: 5px 9px;
+                    border: 1px solid var(--vscode-button-border, var(--vscode-panel-border));
+                    border-radius: 4px;
+                    cursor: pointer;
+                    color: var(--vscode-button-secondaryForeground);
+                    background: var(--vscode-button-secondaryBackground);
+                    font-family: inherit;
+                    font-size: 11px;
+                }
+
+                .secondary-button:hover {
+                    background: var(--vscode-button-secondaryHoverBackground);
+                }
+
+                .secondary-button:disabled {
+                    opacity: 0.45;
+                    cursor: not-allowed;
+                }
+
+                .composer-help {
+                    margin: 10px 0 0;
+                    color: var(--vscode-descriptionForeground);
+                    font-size: 10px;
+                    line-height: 1.5;
+                }
+
                 [hidden] {
                     display: none !important;
                 }
@@ -474,6 +576,80 @@ export class AssistantViewProvider
 
                 </div>
 
+                <div class="pr-composer" id="prComposer" hidden>
+
+                    <div class="item-header">
+                        <div class="item-title">Prepare Pull Request</div>
+                        <button
+                            class="icon-button"
+                            id="closePrComposer"
+                            type="button"
+                            title="Close Pull Request form"
+                            aria-label="Close Pull Request form"
+                        >×</button>
+                    </div>
+
+                    <label class="field">
+                        <span class="field-label">Source branch</span>
+                        <input
+                            class="field-input"
+                            id="prSourceBranch"
+                            type="text"
+                            readonly
+                        >
+                    </label>
+
+                    <label class="field">
+                        <span class="field-label">Base branch</span>
+                        <input
+                            class="field-input"
+                            id="prBaseBranch"
+                            type="text"
+                            placeholder="main"
+                            autocomplete="off"
+                        >
+                    </label>
+
+                    <label class="field">
+                        <span class="field-label">Title</span>
+                        <input
+                            class="field-input"
+                            id="prTitle"
+                            type="text"
+                            placeholder="Describe the purpose of this change"
+                            maxlength="120"
+                        >
+                    </label>
+
+                    <label class="field">
+                        <span class="field-label">Description</span>
+                        <textarea
+                            class="field-textarea"
+                            id="prBody"
+                            placeholder="Summarize the changes and include relevant validation."
+                        ></textarea>
+                    </label>
+
+                    <div class="composer-actions">
+                        <button
+                            class="action-button"
+                            id="generatePrDraft"
+                            type="button"
+                        >✦ Generate with AI</button>
+                        <button
+                            class="secondary-button"
+                            id="copyPrDraft"
+                            type="button"
+                        >Copy draft</button>
+                    </div>
+
+                    <p class="composer-help">
+                        Review and edit the draft before creating your PR.
+                        GitHub submission is not available yet.
+                    </p>
+
+                </div>
+
             </div>
 
             <script nonce="${nonce}">
@@ -491,6 +667,27 @@ export class AssistantViewProvider
 
                 const prButton =
                     document.getElementById('generatePullRequest');
+
+                const prComposer =
+                    document.getElementById('prComposer');
+
+                const prSourceBranch =
+                    document.getElementById('prSourceBranch');
+
+                const prBaseBranch =
+                    document.getElementById('prBaseBranch');
+
+                const prTitle =
+                    document.getElementById('prTitle');
+
+                const prBody =
+                    document.getElementById('prBody');
+
+                const generatePrDraftButton =
+                    document.getElementById('generatePrDraft');
+
+                const copyPrDraftButton =
+                    document.getElementById('copyPrDraft');
 
                 const branchActions =
                     document.getElementById('branchActions');
@@ -544,6 +741,8 @@ export class AssistantViewProvider
                         prButton.disabled = true;
                         copyBranchButton.disabled = true;
                         renameBranchButton.disabled = true;
+                        generatePrDraftButton.disabled = true;
+                        copyPrDraftButton.disabled = true;
 
                         return;
                     }
@@ -560,6 +759,8 @@ export class AssistantViewProvider
 
                     copyBranchButton.disabled = !hasBranch || busy;
                     renameBranchButton.disabled = !hasBranch || busy;
+                    generatePrDraftButton.disabled = !hasBranch || busy;
+                    copyPrDraftButton.disabled = busy;
                 }
 
                 function showState(state) {
@@ -663,12 +864,16 @@ export class AssistantViewProvider
                             ? branchButton
                             : action === 'generatePullRequest'
                                 ? prButton
-                                : null;
+                                : action === 'generatePullRequestDraft'
+                                    ? generatePrDraftButton
+                                    : null;
 
                     if (button) {
                         button.textContent = busy
-                            ? 'Processing...'
-                            : '✦ Generate';
+                            ? 'Generating...'
+                            : action === 'generatePullRequestDraft'
+                                ? '✦ Generate with AI'
+                                : '✦ Generate';
                     }
 
                     updateButtons();
@@ -694,6 +899,43 @@ export class AssistantViewProvider
 
                         vscode.postMessage({
                             command: 'generatePullRequest'
+                        });
+                    }
+                );
+
+                document.getElementById('closePrComposer')
+                    .addEventListener('click', () => {
+                        prComposer.hidden = true;
+                    });
+
+                generatePrDraftButton.addEventListener(
+                    'click',
+                    () => {
+                        hideNotice();
+
+                        vscode.postMessage({
+                            command: 'generatePullRequestDraft',
+                            data: {
+                                baseBranch: prBaseBranch.value,
+                                sourceBranch: prSourceBranch.value
+                            }
+                        });
+                    }
+                );
+
+                copyPrDraftButton.addEventListener(
+                    'click',
+                    () => {
+                        hideNotice();
+
+                        vscode.postMessage({
+                            command: 'copyPullRequestDraft',
+                            data: {
+                                sourceBranch: prSourceBranch.value,
+                                baseBranch: prBaseBranch.value,
+                                title: prTitle.value,
+                                body: prBody.value
+                            }
                         });
                     }
                 );
@@ -746,6 +988,21 @@ export class AssistantViewProvider
 
                         if (message.command === 'notice') {
                             showNotice(message.message);
+                        }
+
+                        if (message.command === 'openPullRequestForm') {
+                            prComposer.hidden = false;
+                            prSourceBranch.value = message.data.branch;
+                            prBaseBranch.value = message.data.baseBranch;
+                            prTitle.value = '';
+                            prBody.value = '';
+                            prTitle.focus();
+                        }
+
+                        if (message.command === 'pullRequestDraft') {
+                            prTitle.value = message.draft.title;
+                            prBody.value = message.draft.body;
+                            showNotice('AI draft generated. Review and edit it before copying.');
                         }
                     }
                 );
