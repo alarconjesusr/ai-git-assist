@@ -13,6 +13,7 @@ export class AssistantViewProvider
         'aiGitAssistant.panel';
 
     private view?: vscode.WebviewView;
+    private pullRequestPanel?: vscode.WebviewPanel;
 
     constructor(
         private readonly gitService: GitService
@@ -31,30 +32,14 @@ export class AssistantViewProvider
         webviewView.webview.html =
             this.getHtml(webviewView.webview);
 
-        webviewView.webview.onDidReceiveMessage(
-            async message => {
-
-                const commands: Record<string, string> = {
-                    generateBranch: 'aiGitAssistant.createBranch',
-                    generatePullRequest: 'aiGitAssistant.createPullRequest',
-                    copyBranch: 'aiGitAssistant.copyBranchName',
-                    renameBranch: 'aiGitAssistant.renameBranch'
-                };
-
-                const command = commands[message.command];
-
-                if (command) {
-                    await vscode.commands.executeCommand(command);
-                }
-            }
-        );
+        this.registerMessageHandler(webviewView.webview);
 
         void this.refresh();
     }
 
     async refresh(): Promise<void> {
 
-        if (!this.view) {
+        if (!this.view && !this.pullRequestPanel) {
             return;
         }
 
@@ -63,19 +48,27 @@ export class AssistantViewProvider
             const state: DashboardState =
                 await this.gitService.getDashboard();
 
-            this.view.webview.postMessage({
+            void this.view?.webview.postMessage({
+                command: 'update',
+                state
+            });
+
+            void this.pullRequestPanel?.webview.postMessage({
                 command: 'update',
                 state
             });
 
         } catch (error) {
 
-            this.view.webview.postMessage({
+            const message = {
                 command: 'error',
                 message: error instanceof Error
                     ? error.message
                     : String(error)
-            });
+            };
+
+            void this.view?.webview.postMessage(message);
+            void this.pullRequestPanel?.webview.postMessage(message);
         }
     }
 
@@ -84,19 +77,413 @@ export class AssistantViewProvider
         action: string
     ): void {
 
-        this.view?.webview.postMessage({
+        const message = {
             command: 'busy',
             busy,
             action
-        });
+        };
+
+        void this.view?.webview.postMessage(message);
+        void this.pullRequestPanel?.webview.postMessage(message);
     }
 
     showMessage(message: string): void {
 
-        this.view?.webview.postMessage({
+        const payload = {
             command: 'notice',
             message
+        };
+
+        void this.view?.webview.postMessage(payload);
+        void this.pullRequestPanel?.webview.postMessage(payload);
+    }
+
+    openPullRequestForm(
+        data: {
+            branch: string;
+            baseBranch: string;
+            branchNeedsPush: boolean;
+        }
+    ): void {
+
+        if (!this.pullRequestPanel) {
+            this.pullRequestPanel =
+                vscode.window.createWebviewPanel(
+                    'aiGitAssistant.pullRequest',
+                    'Prepare Pull Request',
+                    vscode.ViewColumn.Active,
+                    {
+                        enableScripts: true,
+                        retainContextWhenHidden: true
+                    }
+                );
+
+            this.pullRequestPanel.onDidDispose(() => {
+                this.pullRequestPanel = undefined;
+            });
+
+            this.pullRequestPanel.webview.html =
+                this.getPullRequestHtml(
+                    this.pullRequestPanel.webview,
+                    data
+                );
+
+            this.registerMessageHandler(
+                this.pullRequestPanel.webview
+            );
+            return;
+        }
+
+        this.pullRequestPanel.reveal(vscode.ViewColumn.Active);
+        void this.pullRequestPanel.webview.postMessage({
+            command: 'openPullRequestForm',
+            data
         });
+    }
+
+    showPullRequestDraft(
+        draft: { title: string; body: string }
+    ): void {
+
+        const message = {
+            command: 'pullRequestDraft',
+            draft
+        };
+
+        void this.pullRequestPanel?.webview.postMessage(message);
+    }
+
+    private registerMessageHandler(
+        webview: vscode.Webview
+    ): void {
+
+        webview.onDidReceiveMessage(
+            async message => {
+
+                if (message.command === 'closePullRequestForm') {
+                    this.pullRequestPanel?.dispose();
+                    return;
+                }
+
+                const commands: Record<string, string> = {
+                    generateBranch: 'aiGitAssistant.createBranch',
+                    generatePullRequest: 'aiGitAssistant.createPullRequest',
+                    generatePullRequestDraft: 'aiGitAssistant.generatePullRequestDraft',
+                    pushBranch: 'aiGitAssistant.pushBranch',
+                    copyPullRequestDraft: 'aiGitAssistant.copyPullRequestDraft',
+                    copyBranch: 'aiGitAssistant.copyBranchName',
+                    renameBranch: 'aiGitAssistant.renameBranch'
+                };
+
+                const command = commands[message.command];
+
+                if (command) {
+                    await vscode.commands.executeCommand(
+                        command,
+                        message.data
+                    );
+                }
+            }
+        );
+    }
+
+    private getPullRequestHtml(
+        webview: vscode.Webview,
+        data: {
+            branch: string;
+            baseBranch: string;
+            branchNeedsPush: boolean;
+        }
+    ): string {
+
+        const nonce = getNonce();
+        const initialData =
+            JSON.stringify(data).replace(/</g, '\\u003c');
+
+        return `
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+            <meta charset="UTF-8">
+            <meta
+                http-equiv="Content-Security-Policy"
+                content="
+                    default-src 'none';
+                    style-src ${webview.cspSource} 'unsafe-inline';
+                    script-src 'nonce-${nonce}';
+                "
+            >
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>Prepare Pull Request</title>
+            <style>
+                * {
+                    box-sizing: border-box;
+                }
+
+                body {
+                    max-width: 760px;
+                    margin: 0 auto;
+                    padding: 28px 32px;
+                    color: var(--vscode-foreground);
+                    font-family: var(--vscode-font-family);
+                    font-size: 13px;
+                }
+
+                .header,
+                .field {
+                    margin-bottom: 18px;
+                }
+
+                .header {
+                    display: flex;
+                    align-items: center;
+                    justify-content: space-between;
+                }
+
+                h1 {
+                    margin: 0;
+                    font-size: 20px;
+                    font-weight: 600;
+                }
+
+                .field-label {
+                    display: block;
+                    margin-bottom: 6px;
+                    color: var(--vscode-descriptionForeground);
+                    font-size: 12px;
+                    font-weight: 600;
+                }
+
+                .field-input,
+                .field-textarea {
+                    width: 100%;
+                    padding: 8px 10px;
+                    border: 1px solid var(--vscode-input-border, transparent);
+                    border-radius: 3px;
+                    outline: none;
+                    color: var(--vscode-input-foreground);
+                    background: var(--vscode-input-background);
+                    font: inherit;
+                }
+
+                .field-input:focus,
+                .field-textarea:focus {
+                    border-color: var(--vscode-focusBorder);
+                }
+
+                .field-textarea {
+                    min-height: 220px;
+                    resize: vertical;
+                    line-height: 1.5;
+                }
+
+                .push-prompt,
+                .actions {
+                    display: flex;
+                    align-items: center;
+                    gap: 10px;
+                }
+
+                .push-prompt {
+                    justify-content: space-between;
+                    margin: 0 0 18px;
+                    padding: 10px;
+                    border: 1px solid var(--vscode-panel-border);
+                    border-radius: 4px;
+                }
+
+                .push-prompt p,
+                .notice {
+                    margin: 0;
+                    color: var(--vscode-descriptionForeground);
+                    line-height: 1.5;
+                }
+
+                button {
+                    padding: 7px 12px;
+                    border: 1px solid var(--vscode-button-border, transparent);
+                    border-radius: 4px;
+                    cursor: pointer;
+                    color: var(--vscode-button-foreground);
+                    background: var(--vscode-button-background);
+                    font: inherit;
+                }
+
+                button:hover {
+                    background: var(--vscode-button-hoverBackground);
+                }
+
+                button.secondary {
+                    color: var(--vscode-button-secondaryForeground);
+                    background: var(--vscode-button-secondaryBackground);
+                }
+
+                button.secondary:hover {
+                    background: var(--vscode-button-secondaryHoverBackground);
+                }
+
+                button:disabled {
+                    opacity: 0.5;
+                    cursor: not-allowed;
+                }
+
+                .notice {
+                    min-height: 20px;
+                    margin-top: 16px;
+                }
+
+                [hidden] {
+                    display: none !important;
+                }
+            </style>
+        </head>
+        <body>
+            <div class="header">
+                <h1>Prepare Pull Request</h1>
+                <button class="secondary" id="closeForm" type="button">Close</button>
+            </div>
+
+            <label class="field">
+                <span class="field-label">Source branch</span>
+                <input class="field-input" id="sourceBranch" type="text" readonly>
+            </label>
+
+            <label class="field">
+                <span class="field-label">Base branch</span>
+                <input class="field-input" id="baseBranch" type="text" autocomplete="off">
+            </label>
+
+            <div class="push-prompt" id="pushPrompt" hidden>
+                <p>Publish this branch before creating a PR.</p>
+                <button class="secondary" id="pushBranch" type="button">Push branch</button>
+            </div>
+
+            <label class="field">
+                <span class="field-label">Title</span>
+                <input
+                    class="field-input"
+                    id="prTitle"
+                    type="text"
+                    placeholder="Describe the purpose of this change"
+                    maxlength="120"
+                >
+            </label>
+
+            <label class="field">
+                <span class="field-label">Description</span>
+                <textarea
+                    class="field-textarea"
+                    id="prBody"
+                    placeholder="Summarize the changes and include relevant validation."
+                ></textarea>
+            </label>
+
+            <div class="actions">
+                <button id="generateDraft" type="button">✦ Generate with AI</button>
+                <button class="secondary" id="copyDraft" type="button">Copy draft</button>
+            </div>
+            <p class="notice" id="notice" role="status" aria-live="polite"></p>
+
+            <script nonce="${nonce}">
+                const vscode = acquireVsCodeApi();
+                const initialData = ${initialData};
+                const sourceBranch = document.getElementById('sourceBranch');
+                const baseBranch = document.getElementById('baseBranch');
+                const prTitle = document.getElementById('prTitle');
+                const prBody = document.getElementById('prBody');
+                const pushPrompt = document.getElementById('pushPrompt');
+                const pushButton = document.getElementById('pushBranch');
+                const generateButton = document.getElementById('generateDraft');
+                const copyButton = document.getElementById('copyDraft');
+                const notice = document.getElementById('notice');
+
+                function showNotice(message) {
+                    notice.textContent = message;
+                }
+
+                function setFormData(data) {
+                    sourceBranch.value = data.branch;
+                    baseBranch.value = data.baseBranch;
+                    pushPrompt.hidden = !data.branchNeedsPush;
+                    prTitle.value = '';
+                    prBody.value = '';
+                    prTitle.focus();
+                }
+
+                setFormData(initialData);
+
+                document.getElementById('closeForm').addEventListener('click', () => {
+                    vscode.postMessage({ command: 'closePullRequestForm' });
+                });
+
+                pushButton.addEventListener('click', () => {
+                    vscode.postMessage({
+                        command: 'pushBranch',
+                        data: { sourceBranch: sourceBranch.value }
+                    });
+                });
+
+                generateButton.addEventListener('click', () => {
+                    vscode.postMessage({
+                        command: 'generatePullRequestDraft',
+                        data: {
+                            baseBranch: baseBranch.value,
+                            sourceBranch: sourceBranch.value
+                        }
+                    });
+                });
+
+                copyButton.addEventListener('click', () => {
+                    vscode.postMessage({
+                        command: 'copyPullRequestDraft',
+                        data: {
+                            sourceBranch: sourceBranch.value,
+                            baseBranch: baseBranch.value,
+                            title: prTitle.value,
+                            body: prBody.value
+                        }
+                    });
+                });
+
+                window.addEventListener('message', event => {
+                    const message = event.data;
+
+                    if (message.command === 'update') {
+                        pushPrompt.hidden = !message.state.branchNeedsPush;
+                    }
+
+                    if (message.command === 'busy') {
+                        const busy = message.busy;
+                        if (message.action === 'pushBranch') {
+                            pushButton.disabled = busy;
+                            pushButton.textContent = busy ? 'Pushing...' : 'Push branch';
+                        }
+                        if (message.action === 'generatePullRequestDraft') {
+                            generateButton.disabled = busy;
+                            generateButton.textContent = busy
+                                ? 'Generating...'
+                                : '✦ Generate with AI';
+                        }
+                    }
+
+                    if (message.command === 'notice') {
+                        showNotice(message.message);
+                    }
+
+                    if (message.command === 'pullRequestDraft') {
+                        prTitle.value = message.draft.title;
+                        prBody.value = message.draft.body;
+                        showNotice('AI draft generated. Review and edit it before copying.');
+                    }
+
+                    if (message.command === 'openPullRequestForm') {
+                        setFormData(message.data);
+                    }
+                });
+            </script>
+        </body>
+        </html>
+        `;
     }
 
     private getHtml(
@@ -573,7 +960,6 @@ export class AssistantViewProvider
 
                         workflowContent.hidden = true;
                         emptyState.hidden = false;
-
                         branchButton.disabled = true;
                         prButton.disabled = true;
                         branchActions.hidden = true;
@@ -583,13 +969,8 @@ export class AssistantViewProvider
                         return;
                     }
 
-                    // Git repository available:
-                    // Show normal workflow.
-
                     emptyState.hidden = true;
                     workflowContent.hidden = false;
-
-                    // BRANCH
 
                     if (state.branch) {
 
@@ -658,17 +1039,16 @@ export class AssistantViewProvider
                         busyActions.delete(action);
                     }
 
-                    const button =
-                        action === 'generateBranch'
+                    if (
+                        action === 'generateBranch' ||
+                        action === 'generatePullRequest'
+                    ) {
+                        const button = action === 'generateBranch'
                             ? branchButton
-                            : action === 'generatePullRequest'
-                                ? prButton
-                                : null;
+                            : prButton;
 
-                    if (button) {
-                        button.textContent = busy
-                            ? 'Processing...'
-                            : '✦ Generate';
+                        button.textContent =
+                            busy ? 'Generating...' : '✦ Generate';
                     }
 
                     updateButtons();
@@ -747,6 +1127,7 @@ export class AssistantViewProvider
                         if (message.command === 'notice') {
                             showNotice(message.message);
                         }
+
                     }
                 );
 

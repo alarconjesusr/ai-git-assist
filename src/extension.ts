@@ -420,18 +420,23 @@ export async function activate(
                     if (!state.canGeneratePullRequest) {
 
                         throw new Error(
-                            'Commit and push your branch before generating a Pull Request.'
+                            'A working branch is required to prepare a Pull Request.'
                         );
                     }
 
                     provider.setBusy(true, action);
 
-                    output.appendLine(
-                        `Pull Request requested for: ${state.branch}`
-                    );
+                    const baseBranch =
+                        await gitService.getDefaultBaseBranch();
 
-                    vscode.window.showInformationMessage(
-                        `Branch "${state.branch}" is published and ready for Pull Request generation. GitHub integration is not implemented yet.`
+                    provider.openPullRequestForm({
+                        branch: state.branch,
+                        baseBranch,
+                        branchNeedsPush: state.branchNeedsPush
+                    });
+
+                    output.appendLine(
+                        `Pull Request draft opened for: ${state.branch}`
                     );
 
                 } catch (error) {
@@ -454,6 +459,188 @@ export async function activate(
                     provider.setBusy(false, action);
 
                     await provider.refresh();
+                }
+            }
+        )
+    );
+
+    context.subscriptions.push(
+        vscode.commands.registerCommand(
+            'aiGitAssistant.pushBranch',
+            async (data: {
+                sourceBranch?: unknown;
+            } | undefined) => {
+
+                const action = 'pushBranch';
+
+                try {
+
+                    if (
+                        !data ||
+                        typeof data.sourceBranch !== 'string'
+                    ) {
+                        throw new Error(
+                            'Choose a source branch to push.'
+                        );
+                    }
+
+                    provider.setBusy(true, action);
+
+                    await gitService.pushBranch(data.sourceBranch);
+
+                    output.appendLine(
+                        `Branch pushed: ${data.sourceBranch}`
+                    );
+
+                    provider.showMessage(
+                        `Branch "${data.sourceBranch}" pushed successfully.`
+                    );
+
+                } catch (error) {
+
+                    const message =
+                        error instanceof Error
+                            ? error.message
+                            : String(error);
+
+                    output.appendLine(
+                        `Push Branch error: ${message}`
+                    );
+
+                    provider.showMessage(
+                        `Could not push branch: ${message}`
+                    );
+
+                    vscode.window.showErrorMessage(
+                        `AI Git Assistant: ${message}`
+                    );
+
+                } finally {
+
+                    provider.setBusy(false, action);
+
+                    await provider.refresh();
+                }
+            }
+        )
+    );
+
+    context.subscriptions.push(
+        vscode.commands.registerCommand(
+            'aiGitAssistant.generatePullRequestDraft',
+            async (data: {
+                baseBranch?: unknown;
+                sourceBranch?: unknown;
+            } | undefined) => {
+
+                const action = 'generatePullRequestDraft';
+
+                try {
+
+                    if (
+                        !data ||
+                        typeof data.baseBranch !== 'string' ||
+                        typeof data.sourceBranch !== 'string'
+                    ) {
+                        throw new Error(
+                            'Choose a source branch and enter a base branch.'
+                        );
+                    }
+
+                    provider.setBusy(true, action);
+
+                    const draft =
+                        await gitService.suggestPullRequestWithAI(
+                            data.baseBranch,
+                            data.sourceBranch
+                        );
+
+                    provider.showPullRequestDraft(draft);
+
+                    output.appendLine(
+                        'Pull Request draft generated with Copilot.'
+                    );
+
+                } catch (error) {
+
+                    const message =
+                        error instanceof Error
+                            ? error.message
+                            : String(error);
+
+                    output.appendLine(
+                        `Generate PR Draft error: ${message}`
+                    );
+
+                    provider.showMessage(
+                        `Could not generate PR draft: ${message}`
+                    );
+
+                    vscode.window.showErrorMessage(
+                        `AI Git Assistant: ${message}`
+                    );
+
+                } finally {
+
+                    provider.setBusy(false, action);
+                }
+            }
+        )
+    );
+
+    context.subscriptions.push(
+        vscode.commands.registerCommand(
+            'aiGitAssistant.copyPullRequestDraft',
+            async (data: {
+                sourceBranch?: unknown;
+                baseBranch?: unknown;
+                title?: unknown;
+                body?: unknown;
+            } | undefined) => {
+
+                try {
+
+                    if (
+                        !data ||
+                        typeof data.sourceBranch !== 'string' ||
+                        typeof data.baseBranch !== 'string' ||
+                        typeof data.title !== 'string' ||
+                        typeof data.body !== 'string' ||
+                        !data.title.trim()
+                    ) {
+                        throw new Error(
+                            'Enter a Pull Request title before copying the draft.'
+                        );
+                    }
+
+                    const draft = [
+                        `Title: ${data.title.trim()}`,
+                        `Base: ${data.baseBranch.trim()}`,
+                        `Compare: ${data.sourceBranch.trim()}`,
+                        '',
+                        data.body.trim()
+                    ].join('\n');
+
+                    await vscode.env.clipboard.writeText(draft);
+
+                    provider.showMessage(
+                        'Pull Request draft copied to clipboard.'
+                    );
+
+                } catch (error) {
+
+                    const message =
+                        error instanceof Error
+                            ? error.message
+                            : String(error);
+
+                    output.appendLine(
+                        `Copy PR Draft error: ${message}`
+                    );
+
+                    vscode.window.showErrorMessage(
+                        `AI Git Assistant: ${message}`
+                    );
                 }
             }
         )
